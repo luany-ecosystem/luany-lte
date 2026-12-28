@@ -6,6 +6,23 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+### Security
+- **`@json` inside a double-quoted attribute could inject attributes.** In `data-user="@json($user)"` the quotes of the JSON closed the attribute, so text from a user could add an `onmouseover`. They are now written as `&quot;` there; in `<script>` blocks the output is the same as before.
+- A view could read the server path of its own template in `$sourcePath`.
+
+### Fixed
+- **A view variable named `path` was always empty**, also in `@include` and `@component` (an icon component rendered `<path d="">`).
+- `@json` with invalid UTF-8 replaces the bad bytes, and throws for values JSON cannot hold (NAN). It printed nothing, which broke the whole script.
+- Views that start with `<?xml` no longer fail when `short_open_tag` is on.
+- PHP comments inside directive arguments and echoes (`'a' => 1, // don't`).
+- Clearing the view cache while the site has visitors no longer fails some requests.
+- `@php ($a = 1)`, with a space, is one statement, as documented.
+- A component with its own `@script` or `@style` can be included inside another one, and the same script with different options is kept.
+- A view file with a date in the future was compiled again on every render. A deploy that restores an older file is noticed. Any change of date compiles the view again, so the view cache directory must be writable, as documented.
+- `@forelse($items AS $item)`, and JSDoc comments with `@class` or `@method` in inline scripts.
+
 ## [1.4.0] — 2026-11-22
 
 ### Added

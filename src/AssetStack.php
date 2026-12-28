@@ -43,10 +43,8 @@ class AssetStack
     /** @var array<string, bool> */
     private static array $scriptHashes = [];
 
-    private static bool  $capturingStyle  = false;
-    private static bool  $capturingScript = false;
-    /** @var array<string, mixed> */
-    private static array $pendingOptions  = [];
+    /** @var list<array{type: string, options: array<int|string, mixed>}> blocks being captured, innermost last */
+    private static array $capturing = [];
 
     // ── Reset ─────────────────────────────────────────────────────────────────
 
@@ -60,9 +58,7 @@ class AssetStack
         self::$scripts        = [];
         self::$styleHashes    = [];
         self::$scriptHashes   = [];
-        self::$capturingStyle  = false;
-        self::$capturingScript = false;
-        self::$pendingOptions  = [];
+        self::$capturing      = [];
     }
 
     // ── Style ─────────────────────────────────────────────────────────────────
@@ -74,33 +70,28 @@ class AssetStack
      */
     public static function startStyle(array $options = []): void
     {
-        self::$capturingStyle = true;
-        self::$pendingOptions = $options;
+        self::$capturing[] = ['type' => 'style', 'options' => $options];
         ob_start();
     }
 
     /**
-     * End capturing. Stores the block if not already seen (deduplication).
+     * End capturing. Stores the block if not already seen with the same
+     * options (deduplication).
      */
     public static function endStyle(): void
     {
-        if (!self::$capturingStyle) {
+        $options = self::finish('style');
+        if ($options === null) {
             return;
         }
 
-        $content = ob_get_clean();
-        $hash    = md5($content);
+        $content = (string) ob_get_clean();
+        $hash    = md5(serialize([$options, $content]));
 
         if (!isset(self::$styleHashes[$hash])) {
             self::$styleHashes[$hash] = true;
-            self::$styles[] = [
-                'content' => trim($content),
-                'options' => self::$pendingOptions,
-            ];
+            self::$styles[] = ['content' => trim($content), 'options' => $options];
         }
-
-        self::$capturingStyle = false;
-        self::$pendingOptions = [];
     }
 
     // ── Script ────────────────────────────────────────────────────────────────
@@ -115,33 +106,46 @@ class AssetStack
      */
     public static function startScript(array $options = []): void
     {
-        self::$capturingScript = true;
-        self::$pendingOptions  = $options;
+        self::$capturing[] = ['type' => 'script', 'options' => $options];
         ob_start();
     }
 
     /**
-     * End capturing. Stores the block if not already seen (deduplication).
+     * End capturing. Stores the block if not already seen with the same
+     * options (deduplication).
      */
     public static function endScript(): void
     {
-        if (!self::$capturingScript) {
+        $options = self::finish('script');
+        if ($options === null) {
             return;
         }
 
-        $content = ob_get_clean();
-        $hash    = md5($content);
+        $content = (string) ob_get_clean();
+        $hash    = md5(serialize([$options, $content]));
 
         if (!isset(self::$scriptHashes[$hash])) {
             self::$scriptHashes[$hash] = true;
-            self::$scripts[] = [
-                'content' => trim($content),
-                'options' => self::$pendingOptions,
-            ];
+            self::$scripts[] = ['content' => trim($content), 'options' => $options];
         }
+    }
 
-        self::$capturingScript = false;
-        self::$pendingOptions  = [];
+    /**
+     * Close the innermost block when it is of this type; null when it is not.
+     * Blocks nest when a component with its own @script is included in one.
+     *
+     * @return array<int|string, mixed>|null
+     */
+    private static function finish(string $type): ?array
+    {
+        $top = array_key_last(self::$capturing);
+        if ($top === null || self::$capturing[$top]['type'] !== $type) {
+            return null;
+        }
+        $options = self::$capturing[$top]['options'];
+        array_pop(self::$capturing);
+
+        return $options;
     }
 
     // ── Render ────────────────────────────────────────────────────────────────

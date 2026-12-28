@@ -35,6 +35,9 @@ class Parser
         'endisset', 'endifempty', 'parent',
     ];
 
+    /** Directives that need arguments and are also JSDoc tags. */
+    private const JSDOC_TAGS = ['class', 'method', 'extends', 'yield', 'component', 'section'];
+
     /** @var \Closure(string): bool */
     private \Closure $isDirective;
 
@@ -176,7 +179,7 @@ class Parser
             );
         }
 
-        $expression = trim(substr($this->source, $this->position, $end - $this->position));
+        $expression = ExpressionScanner::withoutComments(substr($this->source, $this->position, $end - $this->position));
         $this->advanceLinesTo($end + 2);
         $this->position = $end + 2;
 
@@ -196,7 +199,7 @@ class Parser
             );
         }
 
-        $expression = trim(substr($this->source, $this->position, $end - $this->position));
+        $expression = ExpressionScanner::withoutComments(substr($this->source, $this->position, $end - $this->position));
         $this->advanceLinesTo($end + 3);
         $this->position = $end + 3;
 
@@ -217,8 +220,7 @@ class Parser
         $this->position = $nameEnd;
 
         // @php block (without parentheses) — consume raw content until @endphp
-        if ($name === 'php' &&
-            ($this->position >= $this->length || $this->source[$this->position] !== '(')) {
+        if ($name === 'php' && !$this->isInlinePhp()) {
 
             $end = strpos($this->source, '@endphp', $this->position);
             if ($end === false) {
@@ -258,6 +260,27 @@ class Parser
         return $node;
     }
 
+    /**
+     * `@php($a = 1)` and `@php ($a = 1)` are one statement; `@php` opens a
+     * block. With the space, a block may also start with a parenthesis: it is
+     * one when its @endphp comes before the next @php.
+     */
+    private function isInlinePhp(): bool
+    {
+        $spaces = strspn($this->source, " \t", $this->position);
+        if (($this->source[$this->position + $spaces] ?? '') !== '(') {
+            return false;
+        }
+        if ($spaces === 0) {
+            return true;
+        }
+
+        $end  = strpos($this->source, '@endphp', $this->position);
+        $next = strpos($this->source, '@php', $this->position);
+
+        return $end === false || ($next !== false && $next < $end);
+    }
+
     private function parseDirectiveArgs(int $startLine): string
     {
         $start = $this->position + 1; // skip opening '('
@@ -272,7 +295,7 @@ class Parser
         $this->advanceLinesTo($end + 1);
         $this->position = $end + 1;
 
-        return trim(substr($this->source, $start, $end - $start));
+        return ExpressionScanner::withoutComments(substr($this->source, $start, $end - $start));
     }
 
     /**
@@ -450,6 +473,13 @@ class Parser
         // After a word character only closing/branch directives are honoured, so
         // `Hello@endsection` keeps working while `dev@php.net` / `me@if.com` stay text.
         if ($afterWord && !self::isClosingDirective($name)) {
+            return null;
+        }
+
+        // JSDoc in a <script>: `/** @class Foo`, ` * @method bar`.
+        if (in_array($name, self::JSDOC_TAGS, true)
+            && ($this->source[$nameEnd + strspn($this->source, " \t", $nameEnd)] ?? '') !== '('
+            && str_ends_with(rtrim(substr($this->source, max(0, $pos - 20), min(20, $pos)), " \t"), '*')) {
             return null;
         }
 
