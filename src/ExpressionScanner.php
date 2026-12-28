@@ -34,6 +34,12 @@ final class ExpressionScanner
         for ($i = $offset; $i < $length; $i++) {
             $ch = $source[$i];
 
+            $comment = self::commentEnd($source, $i);
+            if ($comment !== null) {
+                $i = $comment - 1;
+                continue;
+            }
+
             if ($ch === "'" || $ch === '"') {
                 $i = self::skipString($source, $i);
                 if ($i === null) {
@@ -79,6 +85,47 @@ final class ExpressionScanner
         $parts[] = trim(substr($args, $offset));
 
         return $parts;
+    }
+
+    /**
+     * The expression without its PHP comments. They could hide the code that
+     * is added after it: `if($a // why): ?>`.
+     */
+    public static function withoutComments(string $expr): string
+    {
+        $result = '';
+        for ($i = 0, $length = strlen($expr); $i < $length; $i++) {
+            if ($expr[$i] === "'" || $expr[$i] === '"') {
+                $end = self::skipString($expr, $i) ?? $length - 1;
+                $result .= substr($expr, $i, $end - $i + 1);
+                $i = $end;
+                continue;
+            }
+            $comment = self::commentEnd($expr, $i);
+            if ($comment !== null) {
+                $result .= ' ';
+                $i = $comment - 1;
+                continue;
+            }
+            $result .= $expr[$i];
+        }
+
+        return trim($result);
+    }
+
+    /** Offset after the comment that starts at $i (//, #, /*), or null when none does. */
+    private static function commentEnd(string $source, int $i): ?int
+    {
+        $next = $source[$i + 1] ?? '';
+        if ($source[$i] === '/' && $next === '*') {
+            $end = strpos($source, '*/', $i + 2);
+            return $end === false ? null : $end + 2;
+        }
+        if (($source[$i] === '/' && $next === '/') || ($source[$i] === '#' && $next !== '[')) {
+            return $i + strcspn($source, "\n", $i);
+        }
+
+        return null;
     }
 
     /**

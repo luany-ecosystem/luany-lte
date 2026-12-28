@@ -304,9 +304,9 @@ class Engine
     {
         if ($this->autoReload) return true;
         if (!file_exists($cachedPath)) return true;
-        // '>=' so that an edit in the same second as the last compile is not
-        // missed (see writeCompiled() for how this avoids endless recompiles).
-        return filemtime($viewPath) >= filemtime($cachedPath);
+        // The compiled file carries the source's own time (see writeCompiled()):
+        // equality also notices a deploy that brings back an older file.
+        return filemtime($viewPath) !== filemtime($cachedPath);
     }
 
     /**
@@ -314,12 +314,11 @@ class Engine
      * directory, then rename() it over the target. Concurrent requests see
      * either the old or the new file, never a partially written one.
      *
-     * mtime: when the source was modified in the current second, the cache
-     * file is back-dated to before the source so the next request recompiles
-     * (an edit later in this same second must not be missed). Otherwise the
-     * cache keeps "now", which is strictly newer than the source.
+     * mtime: the compiled file gets the source's. When the source was modified
+     * in the current second it gets one second less, so that the next request
+     * recompiles (an edit later in this same second must not be missed).
      */
-    private function writeCompiled(string $viewPath, string $cachedPath, string $php): void
+    private function writeCompiled(int|false $sourceMtime, string $cachedPath, string $php): void
     {
         $tmp = $cachedPath . '.' . bin2hex(random_bytes(8)) . '.tmp';
 
@@ -328,10 +327,10 @@ class Engine
             throw new \RuntimeException("LTE could not write compiled template to [{$tmp}].");
         }
 
-        clearstatcache(true, $viewPath);
-        $sourceMtime = filemtime($viewPath);
-        if ($sourceMtime !== false && $sourceMtime >= time()) {
-            @touch($tmp, $sourceMtime - 1);
+        if ($sourceMtime !== false) {
+            // Further in the future is a clock that runs ahead, not an edit just made.
+            $ahead = $sourceMtime - time();
+            @touch($tmp, $ahead >= 0 && $ahead <= 2 ? $sourceMtime - 1 : $sourceMtime);
         }
 
         if (!@rename($tmp, $cachedPath)) {
@@ -412,7 +411,9 @@ class Engine
      */
     private function compile(string $viewPath, string $cachedPath, string $viewName): void
     {
-        $source = file_get_contents($viewPath);
+        clearstatcache(true, $viewPath);
+        $sourceMtime = filemtime($viewPath); // before reading: a later edit must not look compiled
+        $source      = file_get_contents($viewPath);
 
         try {
             $tree = $this->compiler->buildTree($this->parser->parse($source));
@@ -430,7 +431,7 @@ class Engine
             throw new \RuntimeException("LTE compilation error in view [{$viewName}]: " . $e->getMessage(), 0, $e);
         }
 
-        $this->writeCompiled($viewPath, $cachedPath, $php);
+        $this->writeCompiled($sourceMtime, $cachedPath, $php);
     }
 
     /**
@@ -444,8 +445,7 @@ class Engine
      *   original .lte line number included in the message.
      *
      * Scope isolation:
-     *   - $data    → unset before require (prevents leaking the raw array)
-     *   - $path    → renamed to $__lte_path (prevents leaking into child views)
+     *   - the parameters are renamed to $__lte_* and unset before extract()
      *   - $__engine → injected for @include / @component
      *   Internal variables prefixed __ are excluded by @include's filter.
      *
@@ -455,19 +455,17 @@ class Engine
      */
     private function evaluate(string $path, array $data, string $sourcePath = ''): string
     {
-        // Move the internal $data parameter into a __ prefixed variable and
-        // unset it BEFORE calling extract(). This prevents a name collision:
-        // if the caller passed ['data' => ...], extract() would create $data
-        // in scope, but then unset($data) below would destroy it.
+        // Only __ prefixed names may exist when the view's variables are
+        // extracted: any other local would hide a variable of the same name
+        // (EXTR_SKIP), or be readable by the view.
         $__lte_vars             = $data;
         $__lte_vars['__engine'] = $this;
-        unset($data); // remove parameter from scope before extract
+        $__lte_path             = $path;
+        $__lte_source           = $sourcePath;
+        unset($data, $path, $sourcePath);
 
         extract($__lte_vars, EXTR_SKIP);
-        unset($__lte_vars); // remove internal copy — user's $data (if any) remains
-        $__lte_path   = $path;
-        $__lte_source = $sourcePath;
-        unset($path);
+        unset($__lte_vars);
 
         // Record the output buffer depth before we open ours.
         // In the error path we restore to exactly this level — no more, no less.
@@ -476,7 +474,18 @@ class Engine
         $__lte_ob_level = ob_get_level();
         ob_start();
         try {
-            require $__lte_path;
+            try {
+                $__lte_loaded = include $__lte_path;
+            } catch (\Throwable $e) {
+                // An error handler that throws on warnings, or an error of the view.
+                if ($e->getFile() !== __FILE__) {
+                    throw $e;
+                }
+                $__lte_loaded = false;
+            }
+            if ($__lte_loaded === false && $this->restoreCompiled($__lte_source, $__lte_path)) {
+                require $__lte_path;
+            }
         } catch (\Throwable $e) {
             // Clean only the buffers we opened, leaving PHPUnit's own untouched
             while (ob_get_level() > $__lte_ob_level) {
@@ -516,6 +525,21 @@ class Engine
         }
 
         return (string) ob_get_clean();
+    }
+
+    /**
+     * The view cache was cleared (luany view:clear, a deploy) between the
+     * check and the include: compile the view again.
+     */
+    private function restoreCompiled(string $viewPath, string $cachedPath): bool
+    {
+        clearstatcache(true, $cachedPath);
+        if ($viewPath === '' || is_file($cachedPath)) {
+            return false;
+        }
+        $this->compile($viewPath, $cachedPath, basename($viewPath));
+
+        return true;
     }
 
     /**

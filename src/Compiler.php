@@ -57,6 +57,7 @@ class Compiler
     private array $directives  = [];
 
     private Aliases $aliases;
+    private HtmlContext $html;
     private int   $forelseDepth = 0;
 
     /** @var list<array{flag: string, empty: bool}> */
@@ -65,6 +66,7 @@ class Compiler
     public function __construct()
     {
         $this->aliases = Aliases::none();
+        $this->html    = new HtmlContext();
         $this->registerDefaultDirectives();
     }
 
@@ -76,6 +78,7 @@ class Compiler
     {
         $this->forelseDepth = 0;
         $this->forelseStack = [];
+        $this->html         = new HtmlContext();
 
         $php = '';
         foreach ($ast as $node) {
@@ -153,7 +156,13 @@ class Compiler
 
         switch ($node['type']) {
             case 'text':
-                return [$marker, $node['content']];
+                $this->html->text($node['content']);
+                // PHP reads "<?xml" as code when short_open_tag is on (its default without a php.ini).
+                return [$marker, (string) preg_replace_callback(
+                    '/<\?xml(\r?\n)?/i',
+                    static fn (array $m): string => "<?php echo '" . substr($m[0], 0, 5) . "'; ?>" . (isset($m[1]) ? "\n" . $m[1] : ''),
+                    $node['content'],
+                )];
 
             case 'echo':
                 return [$marker,
@@ -183,6 +192,8 @@ class Compiler
             return call_user_func($this->directives[$name], $args);
         }
 
+        $this->followHtml($name, $args);
+
         switch ($name) {
 
             // ── Conditionals ──────────────────────────────────────────────────
@@ -208,8 +219,7 @@ class Compiler
             //   foreach (($__lte_fe1 ?: []) as $x): $__lte_fe1_empty = false; ...
             //   endforeach; if ($__lte_fe1_empty): ... endif;
             case 'forelse':
-                $asPos = strrpos((string) $args, ' as ');
-                if ($asPos === false) {
+                if (preg_match('/^(.*\S)\s+as\s+(.+)$/is', (string) $args, $loop) !== 1) {
                     throw new TemplateSyntaxException(
                         '@forelse expects "$iterable as $item"' . $this->onLine($node) . '.'
                     );
@@ -220,8 +230,8 @@ class Compiler
                 $flag = $tmp . '_empty';
                 $this->forelseStack[] = ['flag' => $flag, 'empty' => false];
 
-                $iterable = trim(substr((string) $args, 0, $asPos));
-                $asVar    = trim(substr((string) $args, $asPos + 4));
+                $iterable = $loop[1];
+                $asVar    = $loop[2];
 
                 return "<?php \${$tmp} = {$iterable}; \${$flag} = true; "
                      . "foreach ((\${$tmp} ?: []) as {$asVar}): \${$flag} = false; ?>";
@@ -374,29 +384,33 @@ class Compiler
             //
             // Outputs PHP data as safe JSON for use in JavaScript contexts.
             //
-            // HTML-entity encoding flags are always applied to prevent XSS when
-            // the JSON is embedded inline in a page:
-            //   JSON_HEX_TAG    — encode < and > as \u003C / \u003E
-            //   JSON_HEX_AMP    — encode & as \u0026
-            //   JSON_HEX_APOS   — encode ' as \u0027
-            //   JSON_HEX_QUOT   — encode " as \u0022
-            //   JSON_UNESCAPED_UNICODE — keep Unicode chars readable
+            // Always applied, so that the JSON cannot leave a <script> block:
+            //   JSON_HEX_TAG, JSON_HEX_AMP, JSON_HEX_APOS, JSON_HEX_QUOT
+            //   JSON_UNESCAPED_UNICODE            — keep Unicode chars readable
+            //   JSON_INVALID_UTF8_SUBSTITUTE      — a bad byte becomes U+FFFD
+            //   JSON_THROW_ON_ERROR               — an error, not empty output
+            //
+            // JSON's own quotes stay: inside a double-quoted attribute
+            // (data-user="@json($user)") they are written as &quot;.
             //
             // Usage:
             //   @json($data)                    — safe defaults
             //   @json($data, JSON_PRETTY_PRINT) — custom flags OR-ed with defaults
             //
             case 'json':
-                $safeFlags = 'JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE';
-                if ($args !== null && $this->hasInlineValue($args)) {
-                    // @json($data, CUSTOM_FLAGS) — two arguments
-                    $jsonArgs = ExpressionScanner::split($args);
+                $flags = 'JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE'
+                    . ' | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR';
+                $expr = (string) $args;
+                if ($this->hasInlineValue($expr)) {
+                    $jsonArgs = ExpressionScanner::split($expr);
                     $expr     = $jsonArgs[0];
-                    $flags    = '(' . $jsonArgs[1] . ') | ' . $safeFlags;
-                    return "<?php echo json_encode({$expr}, {$flags}); ?>";
+                    $flags    = '(' . $jsonArgs[1] . ') | ' . $flags;
                 }
-                // @json($data) — single argument
-                return "<?php echo json_encode({$args}, {$safeFlags}); ?>";
+                $json = "json_encode({$expr}, {$flags})";
+
+                return $this->html->inDoubleQuotes()
+                    ? "<?php echo str_replace('\"', '&quot;', (string) {$json}); ?>"
+                    : "<?php echo {$json}; ?>";
 
             // ── @class (Phase 5) ──────────────────────────────────────────────
             //
@@ -465,6 +479,20 @@ class Compiler
             default:
                 return "@{$name}" . ($args !== null ? "({$args})" : '');
         }
+    }
+
+    /** Keep the HTML context across branches and @script / @style blocks. */
+    private function followHtml(string $name, ?string $args): void
+    {
+        match ($name) {
+            'if', 'unless', 'isset', 'ifempty', 'auth', 'guest', 'forelse' => $this->html->open(),
+            'else', 'elseif' => $this->html->branch(),
+            'empty' => trim((string) $args) === '' ? $this->html->branch() : $this->html->open(),
+            'endif', 'endunless', 'endisset', 'endifempty', 'endauth', 'endguest', 'endforelse', 'endempty' => $this->html->close(),
+            'script', 'style' => $this->html->enterRaw(),
+            'endscript', 'endstyle' => $this->html->leaveRaw(),
+            default => null,
+        };
     }
 
     // ── Argument parsing helpers ───────────────────────────────────────────────
