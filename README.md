@@ -1,8 +1,11 @@
 # luany/lte
 
+[![Packagist](https://img.shields.io/packagist/v/luany/lte)](https://packagist.org/packages/luany/lte) [![CI](https://github.com/luany-ecosystem/luany-lte/actions/workflows/ci.yml/badge.svg)](https://github.com/luany-ecosystem/luany-lte/actions/workflows/ci.yml) [![PHP](https://img.shields.io/packagist/dependency-v/luany/lte/php)](https://packagist.org/packages/luany/lte) [![License](https://img.shields.io/packagist/l/luany/lte)](LICENSE)
+
+**Documentation:** [docs.luany.dev](https://docs.luany.dev) (English · Português)
+
 **AST-compiled template engine for PHP. Hand-written parser, compile-time validation, escaped output by default.**
 
-**Version**: v1.0.0 &nbsp;|&nbsp; **PHP**: >= 8.2 &nbsp;|&nbsp; **License**: MIT
 **Author**: António Ambrósio Ngola &nbsp;|&nbsp; **Org**: [luany-ecosystem](https://github.com/luany-ecosystem)
 
 ---
