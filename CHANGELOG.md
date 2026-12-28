@@ -6,7 +6,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [1.5.0] — 2026-12-28
 
 ### Security
 - **`@json` inside a double-quoted attribute could inject attributes.** In `data-user="@json($user)"` the quotes of the JSON closed the attribute, so text from a user could add an `onmouseover`. They are now written as `&quot;` there; in `<script>` blocks the output is the same as before.
