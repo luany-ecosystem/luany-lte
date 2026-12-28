@@ -20,7 +20,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - Clearing the view cache while the site has visitors no longer fails some requests.
 - `@php ($a = 1)`, with a space, is one statement, as documented.
 - A component with its own `@script` or `@style` can be included inside another one, and the same script with different options is kept.
-- A view file with a date in the future was compiled again on every render. A deploy that restores an older file is noticed.
+- A view file with a date in the future was compiled again on every render. A deploy that restores an older file is noticed. Any change of date compiles the view again, so the view cache directory must be writable, as documented.
 - `@forelse($items AS $item)`, and JSDoc comments with `@class` or `@method` in inline scripts.
 
 ## [1.4.0] — 2026-11-22
