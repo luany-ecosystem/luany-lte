@@ -6,6 +6,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.0.0] — Unreleased
+
+### Removed
+- **Portuguese directive names** (`@se`, `@paracada`…): `Engine::setSyntax()`, `Aliases`, `Parser::setAliases()`, `Compiler::setAliases()` and `resources/aliases.pt.json`. Templates use the English names. In 2.0, `@se` is text. Projects in Portuguese stay on 1.x, which `luany/pt` requires.
+
 ## [1.5.0] — 2026-12-28
 
 ### Security

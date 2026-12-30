@@ -40,7 +40,7 @@ class Engine
      * Engine version. Part of the compiled-cache key, so upgrading LTE never
      * reuses templates compiled by an older compiler.
      */
-    public const VERSION = '1.5.0';
+    public const VERSION = '2.0.0';
 
     private Parser   $parser;
     private Compiler $compiler;
@@ -72,22 +72,6 @@ class Engine
             self::ensureDirectory($this->cachePath, 0700);
             self::assertPrivateDirectory($this->cachePath);
         }
-    }
-
-    /**
-     * Template syntax: "en" (default) or "pt", which adds the Portuguese
-     * directive aliases (`@se`, `@paracada`, `@fimse`, …). English names keep
-     * working in both. Part of the compiled-cache key.
-     *
-     * @throws \InvalidArgumentException unknown syntax
-     */
-    public function setSyntax(string $syntax): static
-    {
-        $aliases = Aliases::for($syntax);
-        $this->parser->setAliases($aliases);
-        $this->compiler->setAliases($aliases);
-
-        return $this;
     }
 
     /**
