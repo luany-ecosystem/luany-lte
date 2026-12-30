@@ -41,8 +41,6 @@ class Parser
     /** @var \Closure(string): bool */
     private \Closure $isDirective;
 
-    private Aliases $aliases;
-
     private string $source;
     private int    $position = 0;
     private int    $length   = 0;
@@ -54,32 +52,9 @@ class Parser
      *        directive. Defaults to the built-in directive set; the Engine passes
      *        Compiler::isDirective() so custom directives are recognised too.
      */
-    public function __construct(?callable $isDirective = null, ?Aliases $aliases = null)
+    public function __construct(?callable $isDirective = null)
     {
         $this->setDirectiveResolver($isDirective);
-        $this->aliases = $aliases ?? Aliases::none();
-    }
-
-    /** Directive aliases (e.g. Portuguese: `@se` → `@if`). */
-    public function setAliases(Aliases $aliases): void
-    {
-        $this->aliases = $aliases;
-    }
-
-    /**
-     * The directive a written name stands for: the name itself when it is a
-     * directive (custom directives win over aliases), else the English
-     * directive it aliases. Null when it is not a directive.
-     */
-    private function resolve(string $name): ?string
-    {
-        if (($this->isDirective)($name)) {
-            return $name;
-        }
-
-        $english = $this->aliases->english($name);
-
-        return $english !== null && ($this->isDirective)($english) ? $english : null;
     }
 
     /**
@@ -213,10 +188,9 @@ class Parser
     {
         $startLine = $this->line;
 
-        // Read directive name: [a-zA-Z0-9_]+ (plus UTF-8 letters when aliases are on)
+        // Read directive name: [a-zA-Z0-9_]+
         $nameEnd        = $this->scanWord($this->position);
-        $written        = substr($this->source, $this->position, $nameEnd - $this->position);
-        $name           = $this->resolve($written) ?? $written;
+        $name           = substr($this->source, $this->position, $nameEnd - $this->position);
         $this->position = $nameEnd;
 
         // @php block (without parentheses) — consume raw content until @endphp
@@ -253,9 +227,6 @@ class Parser
         }
 
         $node = ['type' => 'directive', 'name' => $name, 'args' => $args, 'line' => $startLine];
-        if ($written !== $name) {
-            $node['written'] = $written; // error messages show what the author typed
-        }
 
         return $node;
     }
@@ -419,10 +390,7 @@ class Parser
 
     private function isWordChar(string $char): bool
     {
-        return $char !== '' && (ctype_alnum($char) || $char === '_'
-            // UTF-8 bytes (accented letters) only count when aliases are on,
-            // so plain English LTE parses exactly as before.
-            || (!$this->aliases->isEmpty() && ord($char) >= 0x80));
+        return $char !== '' && (ctype_alnum($char) || $char === '_');
     }
 
     /** Return the offset just past the run of word characters starting at $pos. */
@@ -465,8 +433,8 @@ class Parser
             return null;
         }
 
-        $name = $this->resolve(substr($this->source, $pos + 1, $nameEnd - $pos - 1));
-        if ($name === null) {
+        $name = substr($this->source, $pos + 1, $nameEnd - $pos - 1);
+        if (!($this->isDirective)($name)) {
             return null;
         }
 
